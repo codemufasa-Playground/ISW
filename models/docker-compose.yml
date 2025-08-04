@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  # LLM Wrapper API
+  llm-wrapper:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - MONGODB_URL=mongodb://mongodb:27017
+      - MONGODB_DATABASE=llm_wrapper
+      - REDIS_URL=redis://redis:6379
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - VLLM_BASE_URL=${VLLM_BASE_URL:-http://host.docker.internal:8000}
+      - SECRET_KEY=${SECRET_KEY:-change-this-secret-key-in-production}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.com}
+      - DEFAULT_HOURLY_RATE_LIMIT=${DEFAULT_HOURLY_RATE_LIMIT:-100}
+      - DEBUG=${DEBUG:-false}
+      - AZURE_CLIENT_ID=${AZURE_CLIENT_ID}
+      - AZURE_CLIENT_SECRET=${AZURE_CLIENT_SECRET}
+      - AZURE_TENANT_ID=${AZURE_TENANT_ID}
+      - AZURE_AUTHORITY=${AZURE_AUTHORITY:-https://login.microsoftonline.com/}
+    depends_on:
+      - mongodb
+      - redis
+    restart: unless-stopped
+    networks:
+      - llm-network
+
+  # Frontend (Next.js)
+  frontend:
+    build: ./frontend
+    ports:
+      - "8000:3000"
+    environment:
+      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8080
+      - API_BASE_URL=http://llm-wrapper:8080
+    depends_on:
+      - llm-wrapper
+    restart: unless-stopped
+    networks:
+      - llm-network
+
+  # MongoDB Database
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongodb_data:/data/db
+    ports:
+      - "27018:27017"
+    networks:
+      - llm-network
+
+  # Redis for rate limiting
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - llm-network
+
+  # MongoDB Express (optional admin interface)
+  mongo-express:
+    image: mongo-express:latest
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGO_ROOT_USERNAME:-admin}
+      ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGO_ROOT_PASSWORD:-password}
+      ME_CONFIG_MONGODB_SERVER: mongodb
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGOEXPRESS_LOGIN:-admin}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGOEXPRESS_PASSWORD:-pass}
+    depends_on:
+      - mongodb
+    networks:
+      - llm-network
+    profiles:
+      - tools
+
+  # Redis Commander (optional Redis admin interface)
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    restart: unless-stopped
+    ports:
+      - "8082:8081"
+    environment:
+      REDIS_HOSTS: local:redis:6379
+    depends_on:
+      - redis
+    networks:
+      - llm-network
+    profiles:
+      - tools
+
+volumes:
+  mongodb_data:
+  redis_data:
+
+networks:
+  llm-network:
+    driver: bridge 
